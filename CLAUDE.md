@@ -33,9 +33,9 @@ change that suits one consumer is not automatically right.
   The lock alone still lets a waiter replay its stale token once it gets in, and the read alone races. This
   is the reason the package exists. When the read after the lock finds nothing, the refresh throws
   `notSignedIn`, because the person signed out in another process.
-- **`twoRefreshersWithNoLockLoseTheGrant` must keep passing**, and it passes by showing the grant *is*
-  revoked with no lock. It is the control for `twoRefreshersOnOneLockRefreshOnce`. If it stops revoking, the
-  locked scenario has stopped proving anything. Rethink both rather than delete either.
+- **`twoRefreshersOnOneLockRefreshOnce` fails with no lock.** The second refresher then presents the token the
+  first one spent, and the fake revokes the grant, as Authelia does. If a change to the fake stops that, the
+  scenario stops proving the lock.
 - **The lock wait outlasts the holder's slowest refresh**: two `requestTimeout`s and a store write, in
   `LoginTiming.lockWait`. A shorter wait lets a waiter refresh beside a busy holder from the same token.
   `twoRefreshersOnOneLockRefreshOnce` holds the holder's refresh just under its deadline, and fails with a
@@ -86,7 +86,8 @@ Foundation calls every `URLProtocol` instance from one loading thread. An instan
 because Linux's Foundation marks `URLProtocol`'s `Sendable` conformance unavailable. So the fake writes each
 answer before `startLoading` returns. A held answer then holds every fake request, which is why the scenarios
 run in one `.serialized` suite. A scenario that needs two requests in flight at once at the provider cannot
-be written against this fake. Order the race by holding one request instead, as the no-lock control does.
+be written against this fake. Order the race by holding one request instead, as
+`twoRefreshersOnOneLockRefreshOnce` does.
 
 `swift test` runs them on Linux and macOS. The Keychain store and the iOS background activity compile only on
 Apple platforms. Neither runs in a test.

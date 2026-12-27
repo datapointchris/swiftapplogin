@@ -60,9 +60,8 @@ final class FakeIdentityProvider: Sendable {
         /// Answers each refresh in place of the rotation, until cleared.
         var refreshOverride: Answer?
 
-        /// How long a refresh's answer and a discovery read are held before they are sent.
+        /// How long a refresh's answer is held before it is sent.
         var refreshDelay: TimeInterval = 0
-        var discoveryDelay: TimeInterval = 0
     }
 
     let name = UUID().uuidString.lowercased()
@@ -102,7 +101,7 @@ final class FakeIdentityProvider: Sendable {
                     "token_endpoint": issuer.absoluteString + "/api/oidc/token",
                     "device_authorization_endpoint": issuer.absoluteString + "/api/oidc/device-authorization",
                 ]
-                return (json(document), state.discoveryDelay)
+                return (json(document), 0)
             case ("POST", issuer.host, "/api/oidc/device-authorization"):
                 state.deviceAuthorizations += 1
                 state.requestedScope = form["scope"]

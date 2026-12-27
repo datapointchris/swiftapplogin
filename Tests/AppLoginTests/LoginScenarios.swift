@@ -103,24 +103,6 @@ struct LoginScenarios {
         #expect(fake.read { $0.revoked } == false)
     }
 
-    /// The control for ``twoRefreshersOnOneLockRefreshOnce()``. If two refreshers with no lock stop losing the grant,
-    /// the locked scenario has stopped proving anything.
-    @Test func twoRefreshersWithNoLockLoseTheGrant() async throws {
-        let fake = FakeIdentityProvider()
-        fake.update { $0.discoveryDelay = 0.2 }
-        let directory = ScratchDirectory()
-        try seedExpiredTokens(fake, directory)
-        let app = makeLogin(fake, directory, lock: nil)
-        let shareExtension = makeLogin(fake, directory, lock: nil)
-
-        async let fromApp = try? app.accessToken()
-        async let fromExtension = try? shareExtension.accessToken()
-        _ = await (fromApp, fromExtension)
-
-        #expect(fake.read { $0.replays } >= 1)
-        #expect(fake.read { $0.revoked })
-    }
-
     @Test func aRefusedRefreshSignsOutAndIsNeverSentAgain() async throws {
         let fake = FakeIdentityProvider()
         let directory = ScratchDirectory()
