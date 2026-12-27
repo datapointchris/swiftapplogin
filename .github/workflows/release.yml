@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Two pushes to main inside one run's window would otherwise race to cut the
+# same version. Never cancel-in-progress: a canceled release can leave a tag
+# with no release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Without this, release tags whatever is on main, linted and tested or not.
+  validate:
+    uses: ./.github/workflows/validate.yml
+    permissions:
+      id-token: write
+      actions: write
+      contents: read
+
+  # A Swift package ships as a git tag, which SwiftPM resolves by its semver.
+  release:
+    needs: validate
+    uses: datapointchris/reusable-workflows/.github/workflows/go-semantic-release.yml@v1
+    permissions:
+      contents: write
+    with:
+      # Keeps this on 0.x. Without it go-semantic-release forces a major bump on
+      # any change while the major is 0. For a library 1.0 is a compatibility
+      # promise to every app that depends on it, so it stays a deliberate act:
+      # drop this input when the API is settled.
+      allow-initial-development-versions: true
