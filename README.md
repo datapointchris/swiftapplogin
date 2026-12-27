@@ -174,11 +174,11 @@ until they do. `signIn` takes the scopes as a parameter, defaulting to `openid`,
 page, which then has nowhere to type the code. Show `userCode` as well, to check against the approval screen.
 
 - `authorization_pending` keeps polling.
-- `slow_down` widens the interval by five seconds for every later poll (RFC 8628 § 3.5). A 429 and
-  `temporarily_unavailable` do the same, so a rate limit does not end a sign-in the person is still
-  approving.
-- A failed request, a timeout or a 5xx is tried again at the next interval. The person approves in another
-  app, so iOS may suspend this one and drop a request in flight.
+- `slow_down` widens the interval by five seconds for every later poll (RFC 8628 § 3.5). Every 5xx, a 429
+  and `temporarily_unavailable` do the same, whatever code the body carries. So an outage or a rate limit
+  does not end a sign-in the person is still approving.
+- A failed request or a timeout is tried again at the next interval. The person approves in another app, so
+  iOS may suspend this one and drop a request in flight.
 - `access_denied` throws `AppLoginError.deviceCodeDenied`. `expired_token`, or the code's own expiry, throws
   `AppLoginError.deviceCodeExpired`. So an app says which, and offers a new code.
 

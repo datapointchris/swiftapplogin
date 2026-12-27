@@ -49,8 +49,12 @@ change that suits one consumer is not automatically right.
   activity's expiry releases the lock synchronously and cancels the refresh. `LockFile.release` may run on
   any thread for that reason. `anExpiringBackgroundActivityDropsTheLockAndKeepsTheSession` fails without the
   release.
-- **Only `invalid_grant`, on a status below 500 and not a 429, signs out.** It alone says the grant is gone.
-  The refresh then clears the store, so the refused token is never sent again. A 5xx, a 429,
+- **One type decides which answers are about the moment.** `TokenEndpointAnswer.Refusal` sorts every non-200
+  answer once. A 5xx, a 429 and `temporarily_unavailable` are `unavailable` before any code is read. The
+  refresh and the poll each switch on it, and match only their own grant's codes. A status or code test
+  written in a caller would let the two disagree again.
+- **Only `invalid_grant` signs out, and never on an answer sorted `unavailable`.** It alone says the grant is
+  gone. The refresh then clears the store, so the refused token is never sent again. A 5xx, a 429,
   `temporarily_unavailable`, a timeout or an unreachable provider keeps the session, because each is about
   the moment. Signing out on one of those would send a person to sign in again during an outage.
 - **A refresh that started before a sign-in or a sign-out saves nothing.** `Login.generation` counts both.
@@ -59,9 +63,9 @@ change that suits one consumer is not automatically right.
   sends a request never calls `URLSession` directly. An unbounded request lets a provider that never answers
   hold a refresh past the lock wait.
 - **A denied code and an expired code are separate errors.** The app says which, and offers a new code.
-- **The device poll outlives a rate limit and a suspension.** `slow_down`, a 429 and
-  `temporarily_unavailable` widen the interval. A failed request, a timeout and a 5xx are polled again. The
-  person approves in another app, so iOS may suspend this one mid-request.
+- **The device poll outlives an outage, a rate limit and a suspension.** `slow_down` and every answer sorted
+  `unavailable` widen the interval. A failed request and a timeout are polled again. The person approves in
+  another app, so iOS may suspend this one mid-request.
 - **A token goes only to an API that names its provider.** The metadata's `resource` must equal the API's URL
   without a trailing slash (RFC 9728 § 3.3), and it must name exactly one authorization server.
 - **The core builds and tests on Linux.** The Keychain store sits behind `#if canImport(Security)`, and the

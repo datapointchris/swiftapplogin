@@ -31,6 +31,9 @@ final class FakeIdentityProvider: Sendable {
                 + "issued to another client.")
         static let temporarilyUnavailable = refusal(
             503, "temporarily_unavailable", "The authorization server is currently unable to handle the request.")
+        static let serverError = refusal(
+            500, "server_error",
+            "The authorization server encountered an unexpected condition that prevented it from fulfilling the request.")
         static let proxyError = Answer(status: 502, body: "<html><body>Bad Gateway</body></html>")
 
         static func refusal(_ status: Int, _ code: String, _ description: String) -> Answer {

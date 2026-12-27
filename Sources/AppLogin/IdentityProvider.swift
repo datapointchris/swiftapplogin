@@ -105,43 +105,60 @@ struct IdentityProvider: Sendable {
     }
 }
 
-/// What a token endpoint answered: tokens, or an OAuth error (RFC 6749 § 5.2).
+/// What a token endpoint answered: tokens, or a refusal (RFC 6749 § 5.2).
 enum TokenEndpointAnswer: Sendable {
     case tokens(TokenAnswer)
-    case refused(status: Int, code: String?, description: String?)
+    case refused(Refusal)
+
+    /// A non-200 answer, sorted once into one about the moment or one about the request.
+    ///
+    /// Every caller switches on this, and matches only the codes of its own grant once it is sorted. So a 5xx or a
+    /// 429 never reaches a caller's code match, whatever code its body carries.
+    enum Refusal: Sendable {
+        /// A 5xx, a 429, or `temporarily_unavailable` on any status. Each is about the moment, never about the
+        /// grant. A proxy in front of the provider sends a 429 or a 5xx page, and a provider rate-limiting its own
+        /// endpoint sends `temporarily_unavailable`.
+        case unavailable(status: Int, code: String?)
+
+        /// An OAuth error on any other status. Only its code says what it means for the grant.
+        case oauthError(status: Int, code: String, description: String?)
+
+        /// Any other status, with a body that is not an OAuth error, such as a proxy's 404 page.
+        case unexpectedStatus(Int)
+
+        init(_ answer: HTTPAnswer) {
+            let error = try? JSONDecoder().decode(OAuthErrorAnswer.self, from: answer.body)
+            if answer.status >= 500 || answer.status == 429 || error?.error == "temporarily_unavailable" {
+                self = .unavailable(status: answer.status, code: error?.error)
+            } else if let error {
+                self = .oauthError(status: answer.status, code: error.error, description: error.errorDescription)
+            } else {
+                self = .unexpectedStatus(answer.status)
+            }
+        }
+
+        /// The error this refusal is where the caller reads nothing grant-specific into its code.
+        func error(at url: URL) -> AppLoginError {
+            switch self {
+            case .unavailable(let status, let code):
+                .providerUnavailable(status: status, code: code)
+            case .oauthError(let status, let code, let description):
+                .providerRefused(status: status, code: code, description: description)
+            case .unexpectedStatus(let status):
+                .unexpectedStatus(url: url, status: status)
+            }
+        }
+    }
 
     init(_ answer: HTTPAnswer, from url: URL) throws {
         guard answer.status == 200 else {
-            self = .refused(answer)
+            self = .refused(Refusal(answer))
             return
         }
         guard let tokens = try? JSONDecoder().decode(TokenAnswer.self, from: answer.body) else {
             throw AppLoginError.malformedAnswer(url: url)
         }
         self = .tokens(tokens)
-    }
-
-    /// The refusal a non-200 answer holds. A body that is not an OAuth error, such as a proxy's page, has no code.
-    static func refused(_ answer: HTTPAnswer) -> TokenEndpointAnswer {
-        let error = try? JSONDecoder().decode(OAuthErrorAnswer.self, from: answer.body)
-        return .refused(status: answer.status, code: error?.error, description: error?.errorDescription)
-    }
-}
-
-/// The error a refusal becomes where no grant-specific reading applies.
-///
-/// A 5xx, a 429 or `temporarily_unavailable` is ``AppLoginError/providerUnavailable(status:code:)``, because it
-/// states nothing about the sign-in. Any other OAuth code is ``AppLoginError/providerRefused(status:code:description:)``.
-func refusal(_ answer: TokenEndpointAnswer, url: URL) -> AppLoginError {
-    switch answer {
-    case .tokens:
-        .malformedAnswer(url: url)
-    case .refused(let status, let code, _) where status >= 500 || providerAsksToWait(status: status, code: code):
-        .providerUnavailable(status: status, code: code)
-    case .refused(let status, let code?, let description):
-        .providerRefused(status: status, code: code, description: description)
-    case .refused(let status, nil, _):
-        .unexpectedStatus(url: url, status: status)
     }
 }
 
@@ -178,14 +195,6 @@ struct OAuthErrorAnswer: Decodable {
         case error
         case errorDescription = "error_description"
     }
-}
-
-/// Whether an answer asks the client to try again later: an HTTP 429, or `temporarily_unavailable` on any status.
-///
-/// Such an answer is about the moment, never about the sign-in. A provider rate-limiting its own token endpoint
-/// sends `temporarily_unavailable`, and a proxy in front of it sends 429.
-func providerAsksToWait(status: Int, code: String?) -> Bool {
-    status == 429 || code == "temporarily_unavailable"
 }
 
 /// The form encoding of `fields`, escaping every byte outside RFC 3986's unreserved set.

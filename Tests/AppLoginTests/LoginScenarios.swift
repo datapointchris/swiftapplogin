@@ -14,7 +14,7 @@ import Testing
 struct LoginScenarios {
     @Test func firstOpenShowsTheCodeAndStoresTheTokensAndTheNextOpenAsksNothing() async throws {
         let fake = FakeIdentityProvider()
-        fake.update { $0.devicePollAnswers = [.authorizationPending, .slowDown] }
+        fake.update { $0.devicePollAnswers = [.authorizationPending, .slowDown, .serverError] }
         let directory = ScratchDirectory()
         let pauses = Recorder<Duration>()
         let prompts = Recorder<DevicePrompt>()
@@ -26,14 +26,14 @@ struct LoginScenarios {
         #expect(prompts.values.map(\.userCode) == ["WDJB-MJHT"])
         #expect(prompts.values.map(\.browserURL.absoluteString) == [fake.issuer.absoluteString + "/consent/device?user_code=WDJB-MJHT"])
         #expect(fake.read { $0.requestedScope } == "openid profile offline_access")
-        // Each poll waits the interval, and slow_down widens it by five seconds for the polls after it.
-        #expect(pauses.values == [.seconds(5), .seconds(5), .seconds(10)])
+        // Each poll waits the interval. slow_down and a 5xx carrying an OAuth code each widen it by five seconds.
+        #expect(pauses.values == [.seconds(5), .seconds(5), .seconds(10), .seconds(15)])
 
         let nextOpen = makeLogin(fake, directory)
         #expect(try await nextOpen.state() == .signedIn(issuer: fake.issuer))
         #expect(try await authorization(sentBy: BearerMiddleware(login: nextOpen)) == "Bearer at-device")
         #expect(fake.read { $0.deviceAuthorizations } == 1)
-        #expect(fake.read { $0.tokenRequests } == 3)
+        #expect(fake.read { $0.tokenRequests } == 4)
 
         try await nextOpen.signOut()
         #expect(try await nextOpen.state() == .signedOut)

@@ -62,7 +62,7 @@ struct DeviceGrant: Sendable {
         let answer = try await provider.postForm(
             deviceEndpoint, ["client_id": clientID, "scope": scopes.joined(separator: " ")])
         guard answer.status == 200 else {
-            throw refusal(TokenEndpointAnswer.refused(answer), url: deviceEndpoint)
+            throw TokenEndpointAnswer.Refusal(answer).error(at: deviceEndpoint)
         }
         guard let authorization = try? JSONDecoder().decode(DeviceAuthorization.self, from: answer.body) else {
             throw AppLoginError.malformedAnswer(url: deviceEndpoint)
@@ -90,10 +90,11 @@ struct DeviceGrant: Sendable {
 
     /// Polls the token endpoint at `interval` until it answers tokens or an answer that ends the grant.
     ///
-    /// `slow_down` widens the interval by five seconds for every later poll (RFC 8628 § 3.5). An answer asking the
-    /// client to wait does the same, so a rate limit does not end a sign-in that the person is still approving.
-    /// A failed request, a timeout or a 5xx is tried again at the next interval. The person approves on another
-    /// page, often in another app, so this app may be suspended, and lose a request in flight, while they do.
+    /// `slow_down` widens the interval by five seconds for every later poll (RFC 8628 § 3.5). An answer about the
+    /// moment does the same: a 5xx, a 429 or `temporarily_unavailable`. So an outage or a rate limit does not end a
+    /// sign-in that the person is still approving. A failed request or a timeout is tried again at the next
+    /// interval. The person approves on another page, often in another app, so this app may be suspended, and lose
+    /// a request in flight, while they do.
     private func poll(
         _ tokenEndpoint: URL,
         fields: KeyValuePairs<String, String>,
@@ -116,20 +117,16 @@ struct DeviceGrant: Sendable {
             switch answer {
             case .tokens(let tokens):
                 return tokens
-            case .refused(_, "authorization_pending", _):
+            case .refused(.oauthError(_, "authorization_pending", _)):
                 continue
-            case .refused(_, "slow_down", _):
+            case .refused(.oauthError(_, "slow_down", _)), .refused(.unavailable):
                 interval += .seconds(5)
-            case .refused(let status, let code, _) where providerAsksToWait(status: status, code: code):
-                interval += .seconds(5)
-            case .refused(let status, nil, _) where status >= 500:
-                continue
-            case .refused(_, "access_denied", _):
+            case .refused(.oauthError(_, "access_denied", _)):
                 throw AppLoginError.deviceCodeDenied
-            case .refused(_, "expired_token", _):
+            case .refused(.oauthError(_, "expired_token", _)):
                 throw AppLoginError.deviceCodeExpired
-            case .refused:
-                throw refusal(answer, url: tokenEndpoint)
+            case .refused(let refusal):
+                throw refusal.error(at: tokenEndpoint)
             }
         }
     }

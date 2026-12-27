@@ -240,14 +240,14 @@ public actor Login {
             try store.save(refreshed, for: clientID)
             cached = refreshed
             return refreshed
-        case .refused(let status, "invalid_grant", let description) where status < 500 && status != 429:
+        case .refused(.oauthError(_, "invalid_grant", let description)):
             if try store.load(for: clientID)?.refreshToken == refreshToken {
                 try store.delete(for: clientID)
             }
             cached = nil
             throw AppLoginError.refreshRefused(description: description)
-        case .refused:
-            throw refusal(answer, url: tokenEndpoint)
+        case .refused(let refusal):
+            throw refusal.error(at: tokenEndpoint)
         }
     }
 
