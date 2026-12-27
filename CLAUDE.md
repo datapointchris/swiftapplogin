@@ -115,5 +115,10 @@ The OAuth protocol itself uses Foundation's `URLSession` alone.
 ## Releases
 
 Each landing on `main` may cut a tag from its conventional commits. A `fix` cuts a patch and a `feat` cuts a
-minor. Consumers pin a tag with `from:`, which takes every release below the next major. So a change that
-breaks a consumer's build waits for a deliberate major.
+minor. While the major is 0, a breaking change cuts a minor too, because `release.yml` passes
+`allow-initial-development-versions`. So the README tells consumers to pin `.upToNextMinor(from:)`, and a
+breaking change reaches only an app that moves its pin.
+
+At 1.0 the pin becomes `from:`, which takes every release below the next major. A change that breaks a
+consumer's build then waits for a deliberate major. Dropping that input from `release.yml` is the act that
+starts 1.0, and the README's pin changes in the same commit.

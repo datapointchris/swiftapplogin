@@ -15,10 +15,12 @@ package exists.
 
 ## Install
 
-Add the package at its newest tag, in Xcode or in `Package.swift`:
+Add the package at its newest tag, in Xcode or in `Package.swift`. While its version is 0.x, a breaking
+change cuts a minor release, so pin up to the next minor. In Xcode, that is the "Up to Next Minor Version"
+rule.
 
 ```swift
-.package(url: "https://github.com/datapointchris/swiftapplogin", from: "<newest tag>"),
+.package(url: "https://github.com/datapointchris/swiftapplogin", .upToNextMinor(from: "<newest tag>")),
 // and in the app's target
 .product(name: "AppLogin", package: "swiftapplogin"),
 ```
