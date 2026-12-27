@@ -1,0 +1,37 @@
+# forge-toolchain: 81
+name: CI
+
+# A pull request's run tests the pull request merged into its base. Its
+# title records that merge, whose tree the shared workflow's already-passed
+# job compares with a pushed tree. Every other run takes GitHub's default title.
+run-name: ${{ github.event_name == 'pull_request' && format('{0} (tests {1})', github.event.pull_request.title, github.sha) || '' }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
+
+# The workflow's token reads the repo and writes nothing. The validate job
+# grants the shared workflow the scopes its jobs use, and each of those jobs
+# declares its own. A workflow that calls this one grants the validate job the
+# same, as GrantValidateCallers writes. A job here that needs more declares it.
+permissions:
+  contents: read
+
+jobs:
+
+  # The shared workflow runs forge's CI blocks for the stacks and components
+  # named here, at the release the toolchain declaration pins.
+  validate:
+    uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@v1.15.0
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+    with:
+      stacks: '["swift"]'
+      components: '{"swift":[{"dir":".","runs-on":["xcode-27"]},{"dir":"."}]}'
+      hooks: '["check-yaml","check-toml","check-json","end-of-file-fixer","trailing-whitespace","check-executables-have-shebangs","check-shebang-scripts-are-executable","check-added-large-files","check-merge-conflict","mixed-line-ending","check-case-conflict","detect-private-key","gitleaks","check-json5","markdownlint","shellcheck","shfmt","bats","codespell","swift-format","jactionlint"]'
+      runs-on: '["ubuntu-26.04"]'
