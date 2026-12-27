@@ -151,11 +151,11 @@ inside `ProcessInfo.performExpiringActivity`, from taking the lock through the K
 system takes that time back, the expiry handler releases the lock. A refresh still waiting for the lock
 stops there.
 
-A refresh whose request is already out keeps waiting for its answer, past its deadline. The provider rotated
-the refresh token once it received the request, so the stored one is already spent. The answer is saved when
-it arrives, before the suspension or once the app runs again. It is saved only while the store still holds
-the token it spent, because the lock no longer keeps anyone else out. An answer that never arrives costs the
-person a sign-in, as the next section says.
+When the refresh request is already out, the refresh keeps waiting for its answer, past its deadline. The
+provider rotated the refresh token once it received the request, so the stored token is already spent. The
+refresh saves the answer when it arrives, before the suspension or once the app runs again. It saves only
+while the store still holds the token that it spent, because the lock no longer keeps anyone else out. When
+the answer never arrives, the person has to sign in again, as the next section says.
 
 `BackgroundActivity.platformDefault` is that activity on iOS, and nothing on macOS and Linux. An app may pass
 its own `BackgroundActivity`, such as one built on `UIApplication.beginBackgroundTask`.
@@ -172,10 +172,15 @@ the next call refreshes again. An OAuth code other than `invalid_grant` keeps th
 `AppLoginError.providerRefused`. Such a code may clear without a new sign-in. `invalid_client` while the
 client's registration is being fixed is one.
 
-One case still costs a sign-in: the provider received the refresh and rotated the token, and its answer never
-arrived. A dropped connection, a request past its deadline, or a process the system ended can each lose that
-answer. The store then holds a spent token, and the next refresh presents it. The provider reads that as a
-replay and revokes the grant. A client cannot tell this case from a request that never reached the provider.
+One case still costs a sign-in. The provider received the refresh and rotated the token, but its answer never
+arrived. Any of these can lose that answer:
+
+- the connection drops
+- the request passes its deadline
+- the system ends the process
+
+The store then holds a spent token, and the next refresh presents it. The provider reads that as a replay, and
+it revokes the grant. No client can tell this case from a request that never reached the provider.
 
 ## `Login.signIn` — the device grant, because the phone has no listener for a redirect
 

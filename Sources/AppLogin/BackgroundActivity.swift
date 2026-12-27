@@ -6,10 +6,11 @@ import Foundation
 /// activity, and when the system takes the time back, the activity's expiry drops the lock before the process
 /// suspends. A refresh still waiting for the lock stops there.
 ///
-/// A refresh whose request is already out keeps waiting for the answer, past its deadline. The provider rotated
-/// the refresh token once it received the request, so the stored one is spent. The answer is saved when it
-/// arrives, before the suspension or after the process resumes, as long as the store still holds the token it
-/// spent. An answer that never arrives, as when the system ends the process, costs the person a sign-in.
+/// When the refresh request is already out, the refresh keeps waiting for the answer, past its deadline. The
+/// provider rotated the refresh token once it received the request, so the stored token is spent. The refresh
+/// saves the answer when it arrives, before the suspension or after the process resumes. It saves only while the
+/// store still holds the token that it spent. When the answer never arrives, as when the system ends the
+/// process, the person has to sign in again.
 public struct BackgroundActivity: Sendable {
     /// Ends the activity it was returned for.
     public typealias End = @Sendable () -> Void
