@@ -3,8 +3,13 @@ import Foundation
 /// Asks the system to keep the process running while a refresh holds the lock and writes the store.
 ///
 /// iOS terminates a suspended process that holds a file lock in a shared container. So a refresh runs inside an
-/// activity, and when the system takes the time back, the activity's expiry drops the lock and cancels the refresh
-/// before the process suspends. The stored tokens are untouched, and the next request refreshes again.
+/// activity, and when the system takes the time back, the activity's expiry drops the lock before the process
+/// suspends. A refresh still waiting for the lock stops there.
+///
+/// A refresh whose request is already out keeps waiting for the answer, past its deadline. The provider rotated
+/// the refresh token once it received the request, so the stored one is spent. The answer is saved when it
+/// arrives, before the suspension or after the process resumes, as long as the store still holds the token it
+/// spent. An answer that never arrives, as when the system ends the process, costs the person a sign-in.
 public struct BackgroundActivity: Sendable {
     /// Ends the activity it was returned for.
     public typealias End = @Sendable () -> Void

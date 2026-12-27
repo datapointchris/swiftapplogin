@@ -60,7 +60,8 @@ final class FakeIdentityProvider: Sendable {
         /// Answers each refresh in place of the rotation, until cleared.
         var refreshOverride: Answer?
 
-        /// How long a refresh's answer is held before it is sent.
+        /// How long a refresh's answer is held before it is sent. The token rotates as the request arrives, because
+        /// Authelia commits the rotation before it answers.
         var refreshDelay: TimeInterval = 0
     }
 

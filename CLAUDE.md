@@ -15,7 +15,7 @@ change that suits one consumer is not automatically right.
 | `Sources/AppLogin/ProtectedResource.swift` | RFC 9728 discovery, with the `resource` equality check |
 | `Sources/AppLogin/IdentityProvider.swift` | Every request the package sends, its deadline, OIDC discovery, and reading a token endpoint's answer |
 | `Sources/AppLogin/DeviceGrant.swift` | `DevicePrompt`, and the RFC 8628 grant with its poll |
-| `Sources/AppLogin/Login.swift` | `Login`: sign-in, state, sign-out, and the refresh under the lock |
+| `Sources/AppLogin/Login.swift` | `Login`: sign-in, state, sign-out, and the refresh under the lock; `RefreshAttempt`, one refresh's hold on the lock |
 | `Sources/AppLogin/TokenSet.swift` | The one token type every store, the refresh and the middleware share |
 | `Sources/AppLogin/TokenStore.swift` | The store protocol |
 | `Sources/AppLogin/KeychainTokenStore.swift` | The Keychain store, compiled wherever `Security` exists |
@@ -46,9 +46,13 @@ change that suits one consumer is not automatically right.
   `refreshInAnotherProcess` so an extension hands its work to the app.
 - **No lock is held across a suspension.** iOS terminates a suspended process holding a file lock in a shared
   container. The refresh runs inside a `BackgroundActivity` from the lock through the store write. The
-  activity's expiry releases the lock synchronously and cancels the refresh. `LockFile.release` may run on
-  any thread for that reason. `anExpiringBackgroundActivityDropsTheLockAndKeepsTheSession` fails without the
-  release.
+  activity's expiry releases the lock synchronously, through `RefreshAttempt.expire`. `LockFile.release` may
+  run on any thread for that reason.
+- **The expiry never cancels a refresh request already sent.** The provider rotates the token once it
+  receives the request, so the answer holds the only live copy. The request waits past its deadline, and its
+  answer is saved whenever it arrives. Cancelling it would leave a spent token stored, and the next refresh
+  would lose the grant. `anExpiringBackgroundActivityDropsTheLockAndStillSavesTheRotatedToken` fails if the
+  expiry cancels the request, keeps the deadline, or keeps the lock.
 - **One type decides which answers are about the moment.** `TokenEndpointAnswer.Refusal` sorts every non-200
   answer once. A 5xx, a 429 and `temporarily_unavailable` are `unavailable` before any code is read. The
   refresh and the poll each switch on it, and match only their own grant's codes. A status or code test
@@ -57,11 +61,14 @@ change that suits one consumer is not automatically right.
   gone. The refresh then clears the store, so the refused token is never sent again. A 5xx, a 429,
   `temporarily_unavailable`, a timeout or an unreachable provider keeps the session, because each is about
   the moment. Signing out on one of those would send a person to sign in again during an outage.
-- **A refresh that started before a sign-in or a sign-out saves nothing.** `Login.generation` counts both.
-  Saving would undo the sign-out, or overwrite the new sign-in with tokens from the old grant.
-- **Every request goes through `IdentityProvider.send`, and `requestTimeout` bounds each one.** Code that
-  sends a request never calls `URLSession` directly. An unbounded request lets a provider that never answers
-  hold a refresh past the lock wait.
+- **A refresh saves its answer only over the refresh token it spent.** `Login.save(_:replacing:)` reads the
+  store first. A sign-in or a sign-out during the request leaves the store holding something else, and so
+  does anything once the expiry dropped the lock. Saving then would undo the sign-out, or overwrite the new
+  sign-in with tokens from the old grant.
+- **Every request goes through `IdentityProvider.send`, and `requestTimeout` bounds each one while it can hold
+  the lock.** Code that sends a request never calls `URLSession` directly. An unbounded request lets a
+  provider that never answers hold a refresh past the lock wait. A refresh whose activity expired holds no
+  lock, so only it waits past the deadline, until `URLSession` ends it.
 - **A denied code and an expired code are separate errors.** The app says which, and offers a new code.
 - **The device poll outlives an outage, a rate limit and a suspension.** `slow_down` and every answer sorted
   `unavailable` widen the interval. A failed request and a timeout are polled again. The person approves in

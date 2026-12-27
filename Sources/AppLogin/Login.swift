@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 #if canImport(FoundationNetworking)
     import FoundationNetworking
@@ -12,7 +13,8 @@ public enum SignInState: Sendable, Hashable {
 
 /// The deadlines a sign-in and a refresh run under.
 struct LoginTiming: Sendable {
-    /// How long one request may take, from sending it to the last byte of its answer.
+    /// How long one request may take, from sending it to the last byte of its answer. A refresh whose background
+    /// activity expired waits on past it, as ``RefreshAttempt/expire()`` says.
     var requestTimeout: Duration = .seconds(30)
 
     /// How long a refresh may spend writing the refreshed tokens to the store.
@@ -55,9 +57,6 @@ public actor Login {
     private var cached: TokenSet?
     private var tokenEndpoints: [URL: URL] = [:]
     private var refreshing: Task<TokenSet, any Error>?
-
-    /// Counts sign-ins and sign-outs, so a refresh that started before one saves nothing after it.
-    private var generation = 0
 
     /// A sign-in for `deployment`, keeping its tokens in `store`.
     ///
@@ -169,7 +168,6 @@ public actor Login {
     }
 
     private func forgetInFlightRefresh() {
-        generation += 1
         refreshing?.cancel()
         refreshing = nil
     }
@@ -185,12 +183,10 @@ public actor Login {
             cached = stored
             return stored
         }
-        let startedIn = generation
-        let lockFile = refreshLock.map { LockFile(at: $0.file(for: clientID)) }
-        let work = Task { try await self.refreshUnderLock(lockFile, startedIn: startedIn) }
+        let attempt = RefreshAttempt(lockFile: refreshLock.map { LockFile(at: $0.file(for: clientID)) })
+        let work = Task { try await self.refreshUnderLock(attempt) }
         let end = backgroundActivity.begin("Renew the sign-in to \(deployment.api.host ?? "the API")") {
-            lockFile?.release()
-            work.cancel()
+            attempt.expire()
         }
         defer { end() }
         return try await withTaskCancellationHandler {
@@ -204,12 +200,12 @@ public actor Login {
     ///
     /// Whoever held the lock may have refreshed while this process waited, so the tokens read after taking it are
     /// the ones presented. Presenting the tokens read before would replay a refresh token the holder spent.
-    private func refreshUnderLock(_ lockFile: LockFile?, startedIn: Int) async throws -> TokenSet {
-        if let lockFile, let refreshLock {
+    private func refreshUnderLock(_ attempt: RefreshAttempt) async throws -> TokenSet {
+        if let lockFile = attempt.lockFile, let refreshLock {
             let wait = refreshLock.wait == .never ? nil : timing.lockWait
             try await lockFile.acquire(waitingUpTo: wait, poll: timing.lockPoll)
         }
-        defer { lockFile?.release() }
+        defer { attempt.lockFile?.release() }
 
         let clientID = deployment.clientID
         guard let current = try store.load(for: clientID) else {
@@ -226,20 +222,21 @@ public actor Login {
             throw AppLoginError.notSignedIn
         }
         let tokenEndpoint = try await self.tokenEndpoint(of: current.issuer)
+        guard !attempt.hasExpired else {
+            throw CancellationError()
+        }
         let answer = try TokenEndpointAnswer(
             try await provider.postForm(
-                tokenEndpoint, ["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": clientID]),
+                tokenEndpoint,
+                ["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": clientID],
+                outlivingTheDeadlineWhile: { attempt.hasExpired }
+            ),
             from: tokenEndpoint
         )
         switch answer {
         case .tokens(let tokens):
             let refreshed = tokens.tokenSet(issuer: current.issuer, receivedAt: now(), previousRefreshToken: refreshToken)
-            guard startedIn == generation else {
-                throw AppLoginError.notSignedIn
-            }
-            try store.save(refreshed, for: clientID)
-            cached = refreshed
-            return refreshed
+            return try save(refreshed, replacing: refreshToken)
         case .refused(.oauthError(_, "invalid_grant", let description)):
             if try store.load(for: clientID)?.refreshToken == refreshToken {
                 try store.delete(for: clientID)
@@ -251,6 +248,25 @@ public actor Login {
         }
     }
 
+    /// Saves a refresh's tokens only where the store still holds the refresh token they replace.
+    ///
+    /// The lock keeps out other refreshes, but not a sign-in or a sign-out, and not anything once the system has
+    /// taken the lock back. Any of those leaves the store holding something else, and saving would undo it.
+    private func save(_ refreshed: TokenSet, replacing spent: String) throws -> TokenSet {
+        let clientID = deployment.clientID
+        guard let latest = try store.load(for: clientID) else {
+            cached = nil
+            throw AppLoginError.notSignedIn
+        }
+        guard latest.refreshToken == spent else {
+            cached = latest
+            return latest
+        }
+        try store.save(refreshed, for: clientID)
+        cached = refreshed
+        return refreshed
+    }
+
     private func tokenEndpoint(of issuer: URL) async throws -> URL {
         if let known = tokenEndpoints[issuer] {
             return known
@@ -259,4 +275,25 @@ public actor Login {
         tokenEndpoints[issuer] = endpoint
         return endpoint
     }
+}
+
+/// One refresh's hold on the lock, and whether the system has taken back the time the refresh runs in.
+final class RefreshAttempt: Sendable {
+    let lockFile: LockFile?
+    private let expired = Mutex(false)
+
+    init(lockFile: LockFile?) {
+        self.lockFile = lockFile
+    }
+
+    /// Drops the lock before the system suspends the process, and sends no request after it.
+    ///
+    /// A request already sent runs on, because the provider rotates the refresh token once it receives it. The
+    /// answer then carries the only copy of the new token, and the stored one is spent.
+    func expire() {
+        expired.withLock { $0 = true }
+        lockFile?.release()
+    }
+
+    var hasExpired: Bool { expired.withLock { $0 } }
 }

@@ -105,7 +105,8 @@ let login = Login(
 | How does a refresh survive the app going to the background | `BackgroundActivity` | `ProcessInfo.performExpiringActivity` on iOS |
 | Must the person sign in again | `AppLoginError.requiresSignIn(_:)` | the error, and the error a `ClientError` wraps |
 
-Each request the package sends gives up after `requestTimeout`, set in `Login.swift`.
+Each request the package sends gives up after `requestTimeout`, set in `Login.swift`. The one exception is a
+refresh whose background time expired, which waits for its answer until `URLSession` ends the request.
 
 ## The refresh is serialized across the app and its extensions
 
@@ -145,8 +146,14 @@ app, which refreshes when it next runs.
 
 iOS terminates a suspended process that holds a file lock in a shared container. Each refresh therefore runs
 inside `ProcessInfo.performExpiringActivity`, from taking the lock through the Keychain write. When the
-system takes that time back, the expiry handler releases the lock and cancels the refresh. The stored tokens
-are untouched, and the next request refreshes again.
+system takes that time back, the expiry handler releases the lock. A refresh still waiting for the lock
+stops there.
+
+A refresh whose request is already out keeps waiting for its answer, past its deadline. The provider rotated
+the refresh token once it received the request, so the stored one is already spent. The answer is saved when
+it arrives, before the suspension or once the app runs again. It is saved only while the store still holds
+the token it spent, because the lock no longer keeps anyone else out. An answer that never arrives costs the
+person a sign-in, as the next section says.
 
 `BackgroundActivity.platformDefault` is that activity on iOS, and nothing on macOS and Linux. An app may pass
 its own `BackgroundActivity`, such as one built on `UIApplication.beginBackgroundTask`.
@@ -157,11 +164,16 @@ When the provider refuses a refresh with `invalid_grant`, the grant is gone. The
 store and throws `AppLoginError.refreshRefused`. Every later call throws `AppLoginError.notSignedIn` without
 asking the provider. So the refused token is never sent again, from the app or any extension.
 
-Every other failure keeps the session. That covers a timeout, an unreachable provider, a 5xx such as a
+Every other failure keeps the stored tokens. That covers a timeout, an unreachable provider, a 5xx such as a
 proxy's 502 page, a 429, and `temporarily_unavailable`. Each is about the moment rather than the grant, and
-the next call refreshes again. An OAuth code other than `invalid_grant` keeps the session too, as
+the next call refreshes again. An OAuth code other than `invalid_grant` keeps them too, as
 `AppLoginError.providerRefused`. Such a code may clear without a new sign-in. `invalid_client` while the
 client's registration is being fixed is one.
+
+One case still costs a sign-in: the provider received the refresh and rotated the token, and its answer never
+arrived. A dropped connection, a request past its deadline, or a process the system ended can each lose that
+answer. The store then holds a spent token, and the next refresh presents it. The provider reads that as a
+replay and revokes the grant. A client cannot tell this case from a request that never reached the provider.
 
 ## `Login.signIn` — the device grant, because the phone has no listener for a redirect
 

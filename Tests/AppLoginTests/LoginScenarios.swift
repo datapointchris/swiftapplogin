@@ -160,26 +160,28 @@ struct LoginScenarios {
         #expect(try await shareExtension.accessToken() == "at-1")
     }
 
-    @Test func anExpiringBackgroundActivityDropsTheLockAndKeepsTheSession() async throws {
+    /// iOS takes the background time back while the refresh is out, after the provider rotated the token.
+    ///
+    /// The answer is held past the request's deadline, as a slow network holds it while the app suspends.
+    @Test func anExpiringBackgroundActivityDropsTheLockAndStillSavesTheRotatedToken() async throws {
         let fake = FakeIdentityProvider()
-        fake.update {
-            $0.refreshOverride = .temporarilyUnavailable
-            $0.refreshDelay = 0.5
-        }
+        fake.update { $0.refreshDelay = 0.6 }
         let directory = ScratchDirectory()
         try seedExpiredTokens(fake, directory)
         let activity = ActivityExpiringOnDemand()
-        let app = makeLogin(fake, directory, activity: activity.activity)
+        let app = makeLogin(
+            fake, directory, timing: LoginTiming(requestTimeout: .milliseconds(300)), activity: activity.activity)
 
         let refresh = Task { try await app.accessToken() }
-        try await waitUntil { fake.read { $0.tokenRequests } == 1 }
+        try await waitUntil { fake.read { $0.refreshes } == 1 }
         activity.expire()
 
         let probe = LockFile(at: RefreshLock(directory: directory.url).file(for: clientID))
         #expect(probe.tryLock() == .acquired)
         probe.release()
-        #expect(await refresh.result.isFailure)
-        #expect(try await app.state() == .signedIn(issuer: fake.issuer))
+        #expect(try await refresh.value == "at-1")
+        #expect(try await makeLogin(fake, directory).accessToken() == "at-1")
+        #expect(fake.read { $0.tokenRequests } == 1)
     }
 }
 
@@ -280,14 +282,5 @@ final class ScratchDirectory: Sendable {
 
     deinit {
         try? FileManager.default.removeItem(at: url)
-    }
-}
-
-extension Result {
-    var isFailure: Bool {
-        if case .failure = self {
-            return true
-        }
-        return false
     }
 }

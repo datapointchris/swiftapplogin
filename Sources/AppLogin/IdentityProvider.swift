@@ -12,8 +12,8 @@ struct HTTPAnswer: Sendable {
 
 /// The requests this package sends, each bounded by one deadline.
 ///
-/// Every request goes through ``send(_:)``. A provider that accepts the connection and never answers
-/// then fails the request at `requestTimeout`, rather than holding a refresh past the lock's wait.
+/// Every request goes through ``send(_:outlivingTheDeadlineWhile:)``. A provider that accepts the connection and
+/// never answers then fails the request at `requestTimeout`, rather than holding a refresh past the lock's wait.
 struct IdentityProvider: Sendable {
     let session: URLSession
     let requestTimeout: Duration
@@ -66,17 +66,28 @@ struct IdentityProvider: Sendable {
     }
 
     /// POSTs `fields` form-encoded, as RFC 6749 sends every request to a token endpoint.
-    func postForm(_ url: URL, _ fields: KeyValuePairs<String, String>) async throws -> HTTPAnswer {
+    func postForm(
+        _ url: URL,
+        _ fields: KeyValuePairs<String, String>,
+        outlivingTheDeadlineWhile outlivesDeadline: @escaping @Sendable () -> Bool = { false }
+    ) async throws -> HTTPAnswer {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Data(formEncoded(fields).utf8)
-        return try await send(request)
+        return try await send(request, outlivingTheDeadlineWhile: outlivesDeadline)
     }
 
     /// Sends `request`, and throws ``AppLoginError/requestTimedOut(_:)`` once `requestTimeout` passes.
-    func send(_ request: URLRequest) async throws -> HTTPAnswer {
+    ///
+    /// While `outlivesDeadline` answers true, the deadline waits on, and only `URLSession` ends the request. A
+    /// refresh whose background time expired asks for that. It holds no lock any more, and its answer may carry
+    /// the only copy of a rotated refresh token.
+    func send(
+        _ request: URLRequest,
+        outlivingTheDeadlineWhile outlivesDeadline: @escaping @Sendable () -> Bool = { false }
+    ) async throws -> HTTPAnswer {
         var request = request
         request.timeoutInterval = TimeInterval(requestTimeout.components.seconds) + 1
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -94,6 +105,9 @@ struct IdentityProvider: Sendable {
             }
             group.addTask {
                 try await Task.sleep(for: deadline)
+                while outlivesDeadline() {
+                    try await Task.sleep(for: deadline)
+                }
                 throw AppLoginError.requestTimedOut(url)
             }
             defer { group.cancelAll() }
