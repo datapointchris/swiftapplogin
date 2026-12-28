@@ -1,4 +1,4 @@
-# forge-toolchain: 81
+# forge-toolchain: 82
 name: CI
 
 # A pull request's run tests the pull request merged into its base. Its
@@ -7,8 +7,6 @@ name: CI
 run-name: ${{ github.event_name == 'pull_request' && format('{0} (tests {1})', github.event.pull_request.title, github.sha) || '' }}
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
@@ -25,7 +23,7 @@ jobs:
   # The shared workflow runs forge's CI blocks for the stacks and components
   # named here, at the release the toolchain declaration pins.
   validate:
-    uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@v1.15.0
+    uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@v1.16.0
     permissions:
       actions: write
       contents: read
