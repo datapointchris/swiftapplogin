@@ -1,3 +1,0 @@
-[codespell]
-# inout is Swift's keyword for a parameter passed by reference.
-ignore-words-list = inout
